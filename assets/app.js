@@ -19,6 +19,7 @@
     submit: $("submitBtn"),
     clear: $("clearBtn"),
     card: $("songCard"),
+    result: $("resultBlock"),
     placeholder: $("placeholder"),
     placeholderText: $("placeholderText"),
     loading: $("loading"),
@@ -60,6 +61,7 @@
   let recentSongs = [];
   let currentSong = null;
   let currentVideoId = ""; // video found for the current song ("" until found)
+  let currentVideoTitle = ""; // that video's own YouTube title, shown so a mismatch is easy to spot
   let inFlight = false;
   let chatController = null;
   let requestId = 0; // lets us ignore answers that arrive after Clear / a newer request
@@ -126,15 +128,21 @@
     return frame;
   }
 
-  /** Looks up an embeddable video id for a search query; resolves to "" when none is found. */
-  async function fetchVideoId(query) {
+  /**
+   * Looks up an embeddable video for a song. The server only answers with a video whose title
+   * contains the song name. Resolves to { id, title }; id is "" when no matching video is found.
+   */
+  async function fetchVideo(song) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), VIDEO_TIMEOUT_MS);
     try {
-      const res = await fetch(`/api/video?q=${encodeURIComponent(query)}`, { signal: controller.signal });
+      const params = new URLSearchParams({ q: song.searchQuery, t: song.song, s: song.singer || "", f: song.film || "" });
+      const url = `/api/video?${params}`;
+      const res = await fetch(url, { signal: controller.signal });
       const data = res.ok ? await res.json() : null;
       const id = data && typeof data.videoId === "string" ? data.videoId : "";
-      return VIDEO_ID.test(id) ? id : "";
+      if (!VIDEO_ID.test(id)) return { id: "", title: "" };
+      return { id, title: typeof data.title === "string" ? data.title.slice(0, 150) : "" };
     } finally {
       clearTimeout(timer);
     }
@@ -197,6 +205,12 @@
     selectedLangs = list;
   });
 
+  /** Scrolls so the prescription box sits at the top of the screen (instantly if motion is reduced). */
+  function scrollToResult() {
+    const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    els.result.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+  }
+
   // ── find a song ──
   /** Asks the server for a song using the chosen moods, era, languages and typed text. */
   async function findSong() {
@@ -219,6 +233,7 @@
     els.placeholder.style.display = "none";
     els.info.classList.remove("on");
     els.loading.classList.add("on");
+    scrollToResult();
 
     try {
       const res = await fetch("/api/chat", {
@@ -294,6 +309,7 @@
       searchQuery: String(song.searchQuery || `${song.song} ${song.singer}`).slice(0, 150),
     };
     currentVideoId = "";
+    currentVideoTitle = "";
 
     els.name.textContent = currentSong.song;
     els.meta.textContent = "";
@@ -334,7 +350,7 @@
     els.yt.appendChild(buildFrame(currentVideoId, currentSong.song, autoplay));
     els.yt.hidden = false;
     els.play.hidden = true;
-    els.ytStatus.textContent = "";
+    els.ytStatus.textContent = currentVideoTitle ? `Video: ${currentVideoTitle}` : "";
   }
 
   /** Finds a video for the song; ignores the answer if a newer song replaced it. */
@@ -344,14 +360,15 @@
     els.ytStatus.textContent = "Finding the recording…";
 
     try {
-      const id = await fetchVideoId(song.searchQuery);
+      const { id, title } = await fetchVideo(song);
       if (forRequest !== requestId || currentSong !== song) return;
 
       if (!id) {
-        els.ytStatus.textContent = "Couldn't find a playable video here. Use Open on YouTube instead.";
+        els.ytStatus.textContent = "Couldn't find a video that matches this song. Use Open on YouTube to search for it.";
         return;
       }
       currentVideoId = id;
+      currentVideoTitle = title;
       els.ytLink.href = `https://www.youtube.com/watch?v=${id}`;
       rememberVideo(song, id);
 
@@ -514,9 +531,9 @@
     els.favStatus.textContent = "";
     renderFavs();
     try {
-      const id = await fetchVideoId(fav.searchQuery);
+      const { id } = await fetchVideo(fav);
       if (!id) {
-        els.favStatus.textContent = `Couldn't find a playable video for "${fav.song}". Try again in a moment.`;
+        els.favStatus.textContent = `Couldn't find a video that matches "${fav.song}". Try again in a moment.`;
         return;
       }
       fav.videoId = id;
@@ -547,6 +564,7 @@
     recentSongs = [];
     currentSong = null;
     currentVideoId = "";
+    currentVideoTitle = "";
 
     els.info.classList.remove("on");
     els.loading.classList.remove("on");
