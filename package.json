@@ -1,0 +1,10 @@
+{
+  "name": "dil-ki-dawa-2",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Dil Ki Dawa 2.0: mood-based Indian song prescriptions, old and new.",
+  "scripts": {
+    "test": "node --test"
+  }
+}
