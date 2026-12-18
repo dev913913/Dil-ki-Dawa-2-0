@@ -94,7 +94,7 @@ export default async function handler(req, res) {
   // and included in EVERY reply (success, rate limit, outage, not configured).
   const needsCare = looksLikeCrisis(clean(req.body?.userText ?? req.body?.mood, LIMITS.userText));
 
-  if (!guard(req, res, { method: "POST", name: "chat", limit: 12, windowMs: 60_000, extra: { needsCare } })) return;
+  if (!guard(req, res, { method: "POST", name: "chat", limit: 20, windowMs: 60_000, extra: { needsCare } })) return;
 
   const parsed = parseInput(req.body);
   if (parsed.error) return res.status(400).json({ error: parsed.error, code: "bad_input" });
