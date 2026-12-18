@@ -27,7 +27,7 @@ const MIN_CALL_MS = 1200;
 async function callGemini(model, userMessage, timeoutMs) {
   const generationConfig = {
     maxOutputTokens: 1024,
-    temperature: 0.9,
+    temperature: 0.7,
     responseMimeType: "application/json",
   };
   // 2.5 Flash models "think" by default, which eats the token budget.
@@ -75,7 +75,7 @@ async function callGroq(userMessage, timeoutMs) {
         { role: "user", content: userMessage },
       ],
       max_tokens: 700,
-      temperature: 0.9,
+      temperature: 0.7,
       response_format: { type: "json_object" },
     }),
     signal: AbortSignal.timeout(timeoutMs),
