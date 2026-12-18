@@ -81,7 +81,7 @@ async function searchByScraping(query) {
  * so the player never shows a different song from the one on the page.
  */
 export default async function handler(req, res) {
-  if (!guard(req, res, { method: "GET", name: "video", limit: 40, windowMs: 60_000 })) return;
+  if (!guard(req, res, { method: "GET", name: "video", limit: 60, windowMs: 60_000 })) return;
 
   const one = (v) => (Array.isArray(v) ? v[0] : v);
   const query = clean(one(req.query?.q), LIMITS.query);
