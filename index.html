@@ -60,7 +60,7 @@
     <h2 id="inputLabel">Tell me more</h2>
     <textarea
       id="userInput"
-      rows="4"
+      rows="3"
       placeholder="What's on your mind? Even a few words will do."
       maxlength="600"
       aria-labelledby="inputLabel"
@@ -78,8 +78,8 @@
     <fieldset class="era" id="eraGroup">
       <legend>Era</legend>
       <label><input type="radio" name="era" value="any" checked/><span>Any</span></label>
-      <label><input type="radio" name="era" value="modern"/><span>2015 to now</span></label>
-      <label><input type="radio" name="era" value="2000s"/><span>2000 to 2014</span></label>
+      <label><input type="radio" name="era" value="modern"/><span>2015+</span></label>
+      <label><input type="radio" name="era" value="2000s"/><span>2000–14</span></label>
       <label><input type="radio" name="era" value="90s"/><span>90s</span></label>
       <label><input type="radio" name="era" value="classic"/><span>Classics</span></label>
     </fieldset>
@@ -113,11 +113,12 @@
       <div class="placeholder" id="placeholder">
         <span class="rx" aria-hidden="true">Rx</span>
         <p id="placeholderText">Pick a symptom above and your song will show up here.</p>
+        <button type="button" class="mini primary" id="retryBtn" hidden>Try again</button>
       </div>
 
       <div class="loading" id="loading">
         <div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-        <p>Mixing your dose…</p>
+        <p id="loadingText">Mixing your dose…</p>
       </div>
 
       <div class="song-info" id="songInfo">
