@@ -5,6 +5,9 @@
   const RECENT_LIMIT = 8;
   const FAV_LIMIT = 30;
   const FAV_KEY = "dkd2:favs:v1";
+  const AVOID_LIMIT = 10; // the server keeps the last 10 of these
+  const MAX_ATTEMPTS = 3; // songs to try before giving up on finding a playable one
+  const SEARCH_BUDGET_MS = 30000; // stop starting new attempts after this long
   const CHAT_TIMEOUT_MS = 20000;
   const VIDEO_TIMEOUT_MS = 10000;
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
@@ -22,7 +25,9 @@
     result: $("resultBlock"),
     placeholder: $("placeholder"),
     placeholderText: $("placeholderText"),
+    retry: $("retryBtn"),
     loading: $("loading"),
+    loadingText: $("loadingText"),
     info: $("songInfo"),
     name: $("songName"),
     meta: $("songMeta"),
@@ -47,6 +52,7 @@
   };
 
   const DEFAULT_PLACEHOLDER = "Pick a symptom above and your song will show up here.";
+  const DEFAULT_LOADING = "Mixing your dose…";
 
   // Same wording check as the server (api/_lib/song.js). Running it here too means
   // the support note still appears when the network or the server is down.
@@ -173,10 +179,11 @@
     els.submit.disabled = inFlight || !hasInput;
   }
 
-  /** Shows a message in the empty song card (also used for errors). */
-  function showPlaceholder(text, isError) {
+  /** Shows a message in the song card (also used for errors). canRetry adds a Try again button right there. */
+  function showPlaceholder(text, isError, canRetry) {
     els.placeholderText.textContent = text;
     els.placeholder.classList.toggle("is-error", Boolean(isError));
+    els.retry.hidden = !canRetry;
     els.placeholder.style.display = "block";
   }
 
@@ -212,29 +219,26 @@
   }
 
   // ── find a song ──
-  /** Asks the server for a song using the chosen moods, era, languages and typed text. */
-  async function findSong() {
-    if (inFlight) return;
+  /** One entry for the "avoid" list: song plus singer, so the AI also varies the singers. */
+  const avoidEntry = (s) => (s.singer ? `${s.song} (${s.singer})` : s.song);
 
-    const userText = els.input.value.trim().slice(0, MAX_TEXT);
-    if (!userText && !selectedMoods.length) {
-      showPlaceholder("Pick a symptom or write a few words first.", true);
-      return;
-    }
+  /** Cleans a song object from the server into the shape the page uses. */
+  function normalizeSong(song) {
+    return {
+      song: String(song.song || ""),
+      singer: String(song.singer || ""),
+      film: String(song.film || ""),
+      year: String(song.year || ""),
+      language: String(song.language || ""),
+      why: String(song.why || ""),
+      searchQuery: String(song.searchQuery || `${song.song} ${song.singer}`).slice(0, 150),
+    };
+  }
 
-    const myId = ++requestId;
-    const localCare = looksLikeCrisis(userText);
-    setCare(localCare);
-    stopMain();
+  /** Asks the server for one song. Resolves to { song, needsCare } or { error, needsCare }; never throws. */
+  async function askForSong(userText) {
     chatController = new AbortController();
     const timer = setTimeout(() => chatController.abort(), CHAT_TIMEOUT_MS);
-
-    setBusy(true);
-    els.placeholder.style.display = "none";
-    els.info.classList.remove("on");
-    els.loading.classList.add("on");
-    scrollToResult();
-
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -244,7 +248,7 @@
           userText,
           era: currentEra(),
           languages: selectedLangs,
-          avoidSongs: recentSongs.slice(-RECENT_LIMIT),
+          avoidSongs: recentSongs.slice(-AVOID_LIMIT),
         }),
         signal: chatController.signal,
       });
@@ -255,30 +259,101 @@
       } catch {
         /* non-JSON reply, handled below */
       }
-
-      if (myId !== requestId) return; // cleared or superseded
-
-      setCare(localCare || (data && data.needsCare === true));
+      const needsCare = Boolean(data && data.needsCare === true);
 
       if (res.ok && data && data.song && typeof data.song.song === "string") {
-        showSong(data.song);
-      } else if (res.status === 429) {
-        showPlaceholder("Too many requests. Please wait a minute and try again.", true);
-      } else {
-        const msg = data && typeof data.error === "string" ? data.error : null;
-        showPlaceholder(msg || "Couldn't find a song right now. Please try again.", true);
+        return { song: data.song, needsCare };
       }
+      if (res.status === 429) {
+        return { error: "Too many requests. Please wait a minute, then try again.", needsCare };
+      }
+      const msg = data && typeof data.error === "string" ? data.error : null;
+      return { error: msg || "Couldn't find a song right now. Try again.", needsCare };
     } catch (err) {
-      if (myId !== requestId) return;
-      const timedOut = err && err.name === "AbortError";
+      return {
+        error:
+          err && err.name === "AbortError"
+            ? "That took too long. Try again."
+            : "Something went wrong. Check your connection, then try again.",
+        needsCare: false,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Finds a song AND a video that really matches it. If no matching video turns up, the AI is asked
+   * for a different song (up to MAX_ATTEMPTS). If every try fails, the box offers Try again right there.
+   */
+  async function findSong() {
+    if (inFlight) return;
+
+    const userText = els.input.value.trim().slice(0, MAX_TEXT);
+    if (!userText && !selectedMoods.length) {
+      showPlaceholder("Pick a symptom or write a few words first.", true, false);
+      return;
+    }
+
+    const myId = ++requestId;
+    let care = looksLikeCrisis(userText);
+    setCare(care);
+    stopMain();
+
+    setBusy(true);
+    els.placeholder.style.display = "none";
+    els.retry.hidden = true;
+    els.info.classList.remove("on");
+    els.loadingText.textContent = DEFAULT_LOADING;
+    els.loading.classList.add("on");
+    scrollToResult();
+
+    const started = Date.now();
+    const skipped = []; // names of songs that had no matching video this time
+
+    try {
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        if (attempt > 1) {
+          if (Date.now() - started > SEARCH_BUDGET_MS) break;
+          els.loadingText.textContent = `Couldn't play that one. Trying another (${attempt} of ${MAX_ATTEMPTS})…`;
+        }
+
+        const got = await askForSong(userText);
+        if (myId !== requestId) return; // cleared or superseded
+        if (got.needsCare && !care) {
+          care = true;
+          setCare(true);
+        }
+        if (got.error) {
+          showPlaceholder(got.error, true, true);
+          return;
+        }
+
+        const song = normalizeSong(got.song);
+        let video = { id: "", title: "" };
+        try {
+          video = await fetchVideo(song);
+        } catch {
+          /* network or timeout: treated as "no video found" */
+        }
+        if (myId !== requestId) return;
+
+        if (video.id) {
+          showSong(song, video);
+          return;
+        }
+        skipped.push(song.song);
+        recentSongs.push(avoidEntry(song)); // so the next try, and "Try another", avoid it
+        recentSongs = recentSongs.slice(-RECENT_LIMIT);
+      }
+
+      const tried = skipped.map((s) => `"${s}"`).join(", ");
       showPlaceholder(
-        timedOut
-          ? "That took too long. Please try again."
-          : "Something went wrong. Check your connection and try again.",
+        `I found songs for this mood but couldn't find a playable video for ${tried || "them"}. Try again for new picks.`,
+        true,
         true
       );
     } finally {
-      clearTimeout(timer);
       if (myId === requestId) {
         els.loading.classList.remove("on");
         setBusy(false);
@@ -297,40 +372,39 @@
     els.meta.append(dt, dd);
   }
 
-  /** Renders a song using DOM text only (never innerHTML), then looks for its video. */
-  function showSong(song) {
-    currentSong = {
-      song: String(song.song || ""),
-      singer: String(song.singer || ""),
-      film: String(song.film || ""),
-      year: String(song.year || ""),
-      language: String(song.language || ""),
-      why: String(song.why || ""),
-      searchQuery: String(song.searchQuery || `${song.song} ${song.singer}`).slice(0, 150),
-    };
-    currentVideoId = "";
-    currentVideoTitle = "";
+  /** Renders a song (already matched with a video) using DOM text only, never innerHTML. */
+  function showSong(song, video) {
+    currentSong = song;
+    currentVideoId = video.id;
+    currentVideoTitle = video.title;
 
-    els.name.textContent = currentSong.song;
+    els.name.textContent = song.song;
     els.meta.textContent = "";
-    addMeta("Singer", currentSong.singer);
-    addMeta("From", currentSong.film);
-    addMeta("Year", currentSong.year);
-    addMeta("Language", currentSong.language);
+    addMeta("Singer", song.singer);
+    addMeta("From", song.film);
+    addMeta("Year", song.year);
+    addMeta("Language", song.language);
 
-    els.why.textContent = currentSong.why;
-    els.why.hidden = !currentSong.why;
+    els.why.textContent = song.why;
+    els.why.hidden = !song.why;
 
-    recentSongs.push(currentSong.song);
+    recentSongs.push(avoidEntry(song));
     recentSongs = recentSongs.slice(-RECENT_LIMIT);
 
     els.copy.textContent = "Copy details";
     els.play.hidden = true;
     refreshSaveButton();
-    els.ytLink.href = ytSearchUrl(currentSong.searchQuery);
+    els.ytLink.href = `https://www.youtube.com/watch?v=${video.id}`;
+    rememberVideo(song, video.id);
     els.info.classList.add("on");
 
-    loadVideo(currentSong, requestId);
+    if (nowPlayingKey) {
+      // A saved song is playing in the dock; don't interrupt it. Offer a button instead.
+      els.ytStatus.textContent = "";
+      els.play.hidden = false;
+    } else {
+      mountMain(false);
+    }
   }
 
   // ── the player in the song card ──
@@ -351,38 +425,6 @@
     els.yt.hidden = false;
     els.play.hidden = true;
     els.ytStatus.textContent = currentVideoTitle ? `Video: ${currentVideoTitle}` : "";
-  }
-
-  /** Finds a video for the song; ignores the answer if a newer song replaced it. */
-  async function loadVideo(song, forRequest) {
-    els.yt.textContent = "";
-    els.yt.hidden = true;
-    els.ytStatus.textContent = "Finding the recording…";
-
-    try {
-      const { id, title } = await fetchVideo(song);
-      if (forRequest !== requestId || currentSong !== song) return;
-
-      if (!id) {
-        els.ytStatus.textContent = "Couldn't find a video that matches this song. Use Open on YouTube to search for it.";
-        return;
-      }
-      currentVideoId = id;
-      currentVideoTitle = title;
-      els.ytLink.href = `https://www.youtube.com/watch?v=${id}`;
-      rememberVideo(song, id);
-
-      if (nowPlayingKey) {
-        // A saved song is playing in the dock; don't interrupt it. Offer a button instead.
-        els.ytStatus.textContent = "";
-        els.play.hidden = false;
-      } else {
-        mountMain(false);
-      }
-    } catch {
-      if (forRequest !== requestId || currentSong !== song) return;
-      els.ytStatus.textContent = "Couldn't load the player. Use Open on YouTube instead.";
-    }
   }
 
   /** If the song is already saved, keep its video id so it can play later without a new search. */
@@ -570,7 +612,7 @@
     els.loading.classList.remove("on");
     stopMain();
     setCare(false);
-    showPlaceholder(DEFAULT_PLACEHOLDER, false);
+    showPlaceholder(DEFAULT_PLACEHOLDER, false, false);
 
     setBusy(false);
     updateCharCount();
@@ -593,6 +635,7 @@
 
   // ── wire up ──
   els.submit.addEventListener("click", findSong);
+  els.retry.addEventListener("click", findSong);
   els.again.addEventListener("click", findSong);
   els.clear.addEventListener("click", clearAll);
   els.save.addEventListener("click", toggleSave);
