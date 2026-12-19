@@ -393,11 +393,11 @@
   }
 
   /** Renders a song (already matched with a video) using DOM text only, never innerHTML. */
-  function showSong(song, video, { fromShare = false } = {}) {
+  function showSong(song, video, { remember = true, unchecked = false } = {}) {
     rejectedIds = new Set();
     wrongOp++;
     els.wrong.disabled = false;
-    currentUnchecked = fromShare;
+    currentUnchecked = unchecked;
     currentSong = song;
     currentVideoId = video.id;
     currentVideoTitle = video.title;
@@ -422,7 +422,7 @@
     refreshSaveButton();
     els.ytLink.href = `https://www.youtube.com/watch?v=${video.id}`;
     // Opening a shared link must never change a song the person saved themselves.
-    if (!fromShare) rememberVideo(song, video.id);
+    if (remember) rememberVideo(song, video.id);
     els.info.classList.add("on");
 
     if (nowPlayingKey) {
@@ -902,7 +902,7 @@
     });
 
     if (VIDEO_ID.test(id)) {
-      showSong(song, { id, title: "", singerMatch: false }, { fromShare: true });
+      showSong(song, { id, title: "", singerMatch: false }, { remember: false, unchecked: true });
       scrollToResult();
       return;
     }
@@ -916,7 +916,7 @@
     try {
       const video = await fetchVideo(song);
       if (mine !== requestId) return;
-      if (video.id) showSong(song, video);
+      if (video.id) showSong(song, video, { remember: false });
       else showPlaceholder(`Couldn't find a playable video for "${t}". Pick a symptom to get a new song.`, true, false);
     } catch {
       if (mine === requestId) showPlaceholder("Couldn't open the shared song. Check your connection.", true, false);
