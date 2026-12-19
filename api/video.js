@@ -108,16 +108,6 @@ export default async function handler(req, res) {
     console.error(`video: ${err?.message || err}`);
   }
 
-  // x = comma-separated ids the listener already rejected for this song (up to 10).
-  const excluded = new Set(
-    clean(one(req.query?.x), 130)
-      .split(",")
-      .map((id) => id.trim())
-      .filter((id) => VIDEO_ID.test(id))
-      .slice(0, 10)
-  );
-  if (excluded.size) candidates = candidates.filter((c) => !excluded.has(c.id));
-
   const pick = pickBest(candidates, wanted);
   const videoId = pick ? pick.id : null;
 
@@ -128,9 +118,5 @@ export default async function handler(req, res) {
       ? "public, s-maxage=86400, stale-while-revalidate=604800"
       : "public, s-maxage=60"
   );
-  return res.status(200).json({
-    videoId,
-    title: pick ? pick.title : "",
-    singerMatch: pick ? pick.singerMatch === true : false,
-  });
+  return res.status(200).json({ videoId, title: pick ? pick.title : "" });
 }

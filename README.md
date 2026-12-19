@@ -12,17 +12,10 @@ The original, classic-Hindi-only version is still live: https://dil-ki-dawa.verc
 - **Saved songs play on the page.** The video id is stored with each saved song, so Play opens a player on this page. No jump to YouTube. Only one song plays at a time.
 - A Nietzsche quote, a link to the original, and a link to the creator's portfolio.
 
-## Player, sharing and previews
-- **Big player controls.** Under every video: a thick seek bar, large -10s / +10s and Play/Pause buttons. They talk to YouTube's player through messages, so no extra script is loaded and the CSP is unchanged. If the player never answers, they stay hidden and YouTube's own controls still work. The video box is taller on phones.
-- **Share.** Share buttons on the song card, every saved song and the player, plus a round share icon at the top for the whole site. On phones it opens the share sheet; elsewhere it copies the link.
-- **Previews.** Shared links look like `/s?t=...&a=...&v=...` (served by `api/share.js`). Chat apps read the title and the video thumbnail from it, then visitors land on the song. `/s` alone previews the site (`assets/og.png`).
-- **Right singer.** A video must now show the singer, the film, or come from an official label channel, not just the song name. Singer-confirmed videos win. If the title does not show the singer, the page says so, and **Wrong video?** finds the next best one.
-
 ## How it is built
 - Plain HTML, CSS, JavaScript (no build step)
 - `api/chat.js`: validates input, asks Gemini (then Groq as backup), checks the answer
 - `api/video.js`: finds an embeddable YouTube video, cached at the CDN
-- `api/share.js`: preview page for shared links (route `/s`)
 - `api/_lib/`: shared code (input rules, prompt, parsing, rate limit)
 - `vercel.json`: security headers (CSP and more)
 
