@@ -11,6 +11,7 @@
   const CHAT_TIMEOUT_MS = 20000;
   const VIDEO_TIMEOUT_MS = 10000;
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+  const YT_ORIGIN = "https://www.youtube-nocookie.com";
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -37,6 +38,13 @@
     save: $("saveBtn"),
     copy: $("copyBtn"),
     play: $("playBtn"),
+    share: $("shareBtn"),
+    wrong: $("wrongBtn"),
+    shareSite: $("shareSite"),
+    toast: $("toast"),
+    ytControls: $("ytControls"),
+    dockControls: $("dockControls"),
+    dockShare: $("dockShare"),
     yt: $("ytEmbed"),
     ytStatus: $("ytStatus"),
     ytLink: $("ytLink"),
@@ -68,6 +76,9 @@
   let currentSong = null;
   let currentVideoId = ""; // video found for the current song ("" until found)
   let currentVideoTitle = ""; // that video's own YouTube title, shown so a mismatch is easy to spot
+  let currentSingerMatch = true; // false when the video's title/channel does not show the singer
+  let dockFav = null; // saved song in the dock (for its Share button)
+  let dockVideoId = "";
   let inFlight = false;
   let chatController = null;
   let requestId = 0; // lets us ignore answers that arrive after Clear / a newer request
@@ -123,7 +134,7 @@
 
   /** Builds a YouTube player iframe. Only ever called with an id that passed VIDEO_ID. */
   function buildFrame(id, title, autoplay) {
-    const params = new URLSearchParams({ rel: "0", playsinline: "1" });
+    const params = new URLSearchParams({ rel: "0", playsinline: "1", enablejsapi: "1", origin: location.origin });
     if (autoplay) params.set("autoplay", "1");
     const frame = document.createElement("iframe");
     frame.src = `https://www.youtube-nocookie.com/embed/${id}?${params}`;
@@ -138,17 +149,22 @@
    * Looks up an embeddable video for a song. The server only answers with a video whose title
    * contains the song name. Resolves to { id, title }; id is "" when no matching video is found.
    */
-  async function fetchVideo(song) {
+  async function fetchVideo(song, excludeId) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), VIDEO_TIMEOUT_MS);
     try {
       const params = new URLSearchParams({ q: song.searchQuery, t: song.song, s: song.singer || "", f: song.film || "" });
+      if (excludeId && VIDEO_ID.test(excludeId)) params.set("x", excludeId);
       const url = `/api/video?${params}`;
       const res = await fetch(url, { signal: controller.signal });
       const data = res.ok ? await res.json() : null;
       const id = data && typeof data.videoId === "string" ? data.videoId : "";
-      if (!VIDEO_ID.test(id)) return { id: "", title: "" };
-      return { id, title: typeof data.title === "string" ? data.title.slice(0, 150) : "" };
+      if (!VIDEO_ID.test(id)) return { id: "", title: "", singerMatch: false };
+      return {
+        id,
+        title: typeof data.title === "string" ? data.title.slice(0, 150) : "",
+        singerMatch: data.singerMatch === true,
+      };
     } finally {
       clearTimeout(timer);
     }
@@ -330,7 +346,7 @@
         }
 
         const song = normalizeSong(got.song);
-        let video = { id: "", title: "" };
+        let video = { id: "", title: "", singerMatch: false };
         try {
           video = await fetchVideo(song);
         } catch {
@@ -377,6 +393,7 @@
     currentSong = song;
     currentVideoId = video.id;
     currentVideoTitle = video.title;
+    currentSingerMatch = video.singerMatch !== false;
 
     els.name.textContent = song.song;
     els.meta.textContent = "";
@@ -387,6 +404,7 @@
 
     els.why.textContent = song.why;
     els.why.hidden = !song.why;
+    els.placeholder.style.display = "none"; // e.g. when a shared link opens straight on a song
 
     recentSongs.push(avoidEntry(song));
     recentSongs = recentSongs.slice(-RECENT_LIMIT);
@@ -412,6 +430,8 @@
   function stopMain() {
     els.yt.textContent = "";
     els.yt.hidden = true;
+    els.ytControls.textContent = "";
+    els.ytControls.hidden = true;
     els.ytStatus.textContent = "";
     els.play.hidden = !currentVideoId || !currentSong;
   }
@@ -421,10 +441,16 @@
     if (!currentSong || !currentVideoId) return;
     closeDock();
     els.yt.textContent = "";
-    els.yt.appendChild(buildFrame(currentVideoId, currentSong.song, autoplay));
+    const frame = buildFrame(currentVideoId, currentSong.song, autoplay);
+    els.yt.appendChild(frame);
+    attachControls(frame, els.ytControls);
     els.yt.hidden = false;
     els.play.hidden = true;
-    els.ytStatus.textContent = currentVideoTitle ? `Video: ${currentVideoTitle}` : "";
+    let status = currentVideoTitle ? `Video: ${currentVideoTitle}` : "";
+    if (!currentSingerMatch && currentSong.singer) {
+      status += `${status ? ". " : ""}The title doesn't show ${currentSong.singer}, so this may be another version. Tap "Wrong video?" if it sounds off.`;
+    }
+    els.ytStatus.textContent = status;
   }
 
   /** If the song is already saved, keep its video id so it can play later without a new search. */
@@ -528,7 +554,14 @@
       remove.setAttribute("aria-label", `Remove ${f.song} from saved songs`);
       remove.addEventListener("click", () => removeFav(f));
 
-      actions.append(play, remove);
+      const share = document.createElement("button");
+      share.type = "button";
+      share.className = "mini";
+      share.textContent = "Share";
+      share.setAttribute("aria-label", `Share ${f.song}`);
+      share.addEventListener("click", () => shareSong(f, f.videoId));
+
+      actions.append(play, share, remove);
       li.append(text, actions);
       els.favList.appendChild(li);
     });
@@ -538,7 +571,11 @@
   /** Closes the dock player and stops the music. */
   function closeDock() {
     els.dockVideo.textContent = "";
+    els.dockControls.textContent = "";
+    els.dockControls.hidden = true;
     els.dock.hidden = true;
+    dockFav = null;
+    dockVideoId = "";
     document.body.classList.remove("has-dock");
     if (nowPlayingKey) {
       nowPlayingKey = "";
@@ -550,7 +587,11 @@
   function openDock(fav, id) {
     stopMain();
     els.dockVideo.textContent = "";
-    els.dockVideo.appendChild(buildFrame(id, fav.song, true));
+    const frame = buildFrame(id, fav.song, true);
+    els.dockVideo.appendChild(frame);
+    attachControls(frame, els.dockControls);
+    dockFav = fav;
+    dockVideoId = id;
     els.dockTitle.textContent = fav.song;
     els.dockSub.textContent = metaParts(fav).join(", ");
     els.dockLink.href = `https://www.youtube.com/watch?v=${id}`;
@@ -587,6 +628,297 @@
       findingKey = "";
       renderFavs();
     }
+  }
+
+
+  // ── big player controls (play/pause, back/forward 10s, a thick seek bar) ──
+  // YouTube's own controls are tiny on a phone. The player also takes commands as messages,
+  // so we add large buttons under the video. No extra script is loaded, so the strict
+  // Content-Security-Policy stays as it was. If the player never answers, these controls stay
+  // hidden and YouTube's own controls keep working as before.
+  function fmtTime(sec) {
+    const t = Math.max(0, Math.floor(Number(sec) || 0));
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+  }
+
+  /** Small DOM helper: element with a class and optional text. */
+  function node(tag, className, text) {
+    const n = document.createElement(tag);
+    if (className) n.className = className;
+    if (text) n.textContent = text;
+    return n;
+  }
+
+  /** Fills `host` with large controls for the player in `frame`. */
+  function attachControls(frame, host) {
+    host.textContent = "";
+    host.hidden = true;
+
+    let time = 0;
+    let dur = 0;
+    let state = -1; // YouTube states: -1 not started, 0 ended, 1 playing, 2 paused, 3 buffering
+    let dragging = false;
+    let ready = false;
+    let tries = 0;
+    let timer = 0;
+
+    const send = (payload) => {
+      try {
+        if (frame.contentWindow) frame.contentWindow.postMessage(JSON.stringify(payload), YT_ORIGIN);
+      } catch {
+        /* player not ready yet */
+      }
+    };
+    const command = (func, args = []) => send({ event: "command", func, args });
+    const listen = () => send({ event: "listening", id: 1, channel: "widget" });
+
+    const seekRow = node("div", "pc-seek-row");
+    const cur = node("span", "pc-time", "0:00");
+    const total = node("span", "pc-time", "0:00");
+    const seek = node("input", "pc-seek");
+    seek.type = "range";
+    seek.min = "0";
+    seek.max = "0";
+    seek.step = "1";
+    seek.value = "0";
+    seek.disabled = true;
+    seek.setAttribute("aria-label", "Seek in song");
+    seekRow.append(cur, seek, total);
+
+    const row = node("div", "pc-row");
+    const back = node("button", "pc-btn", "−10s");
+    const main = node("button", "pc-btn main", "Play");
+    const fwd = node("button", "pc-btn", "+10s");
+    for (const b of [back, main, fwd]) b.type = "button";
+    back.setAttribute("aria-label", "Back 10 seconds");
+    fwd.setAttribute("aria-label", "Forward 10 seconds");
+    row.append(back, main, fwd);
+    host.append(seekRow, row);
+
+    const isPlaying = () => state === 1 || state === 3;
+
+    function paint() {
+      if (!dragging) {
+        seek.max = String(Math.floor(dur));
+        seek.value = String(Math.floor(time));
+        cur.textContent = fmtTime(time);
+      }
+      total.textContent = fmtTime(dur);
+      seek.disabled = !(dur > 0);
+      const pct = dur > 0 ? Math.min(100, (Number(seek.value) / dur) * 100) : 0;
+      seek.style.setProperty("--pct", `${pct}%`);
+      main.textContent = isPlaying() ? "Pause" : state === 0 ? "Replay" : "Play";
+      main.setAttribute("aria-label", main.textContent === "Pause" ? "Pause" : "Play");
+    }
+
+    function jump(to) {
+      const limit = dur > 0 ? dur : Infinity;
+      time = Math.min(limit, Math.max(0, to));
+      command("seekTo", [time, true]);
+      paint();
+    }
+
+    back.addEventListener("click", () => jump(time - 10));
+    fwd.addEventListener("click", () => jump(time + 10));
+    main.addEventListener("click", () => {
+      if (isPlaying()) {
+        command("pauseVideo");
+      } else {
+        if (state === 0) command("seekTo", [0, true]);
+        command("playVideo");
+      }
+    });
+    seek.addEventListener("input", () => {
+      dragging = true;
+      cur.textContent = fmtTime(seek.value);
+    });
+    seek.addEventListener("change", () => {
+      dragging = false;
+      jump(Number(seek.value));
+    });
+
+    function stop() {
+      window.removeEventListener("message", onMessage);
+      clearInterval(timer);
+    }
+
+    function onMessage(e) {
+      if (!frame.isConnected) return stop(); // the player was replaced or closed
+      if (e.source !== frame.contentWindow || e.origin !== YT_ORIGIN) return;
+      let d = e.data;
+      if (typeof d === "string") {
+        try {
+          d = JSON.parse(d);
+        } catch {
+          return;
+        }
+      }
+      if (!d || typeof d !== "object") return;
+
+      if (d.event === "onStateChange" && typeof d.info === "number") {
+        state = d.info;
+      } else if (d.info && typeof d.info === "object") {
+        if (Number.isFinite(d.info.currentTime)) time = d.info.currentTime;
+        if (Number.isFinite(d.info.duration) && d.info.duration > 0) dur = d.info.duration;
+        if (Number.isFinite(d.info.playerState)) state = d.info.playerState;
+      } else {
+        return;
+      }
+      if (!ready) {
+        ready = true;
+        host.hidden = false;
+        clearInterval(timer);
+      }
+      paint();
+    }
+
+    window.addEventListener("message", onMessage);
+    // Say hello until the player answers (it may still be loading), then give up quietly.
+    frame.addEventListener("load", () => {
+      listen();
+      timer = setInterval(() => {
+        if (ready || !frame.isConnected || ++tries > 20) return stop();
+        listen();
+      }, 500);
+    });
+  }
+
+  // ── sharing ──
+  /** Short pop-up message at the bottom of the screen. */
+  let toastTimer = 0;
+  function toast(message) {
+    els.toast.textContent = message;
+    els.toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      els.toast.hidden = true;
+    }, 2600);
+  }
+
+  /** Opens the phone's share sheet when there is one; otherwise copies the link. */
+  async function shareLink({ title, text, url }) {
+    if (navigator.share) {
+      try {
+        await navigator.share({ title, text, url });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return; // the person closed the share sheet
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(`${text}\n${url}`);
+      toast("Link copied. Paste it in any chat.");
+    } catch {
+      toast("Couldn't share from here. Copy the page address instead.");
+    }
+  }
+
+  /** The link people open. /s serves a preview (title, picture) to chat apps, then opens the song. */
+  function songShareUrl(song, id) {
+    const p = new URLSearchParams({ t: song.song.slice(0, 120) });
+    if (song.singer) p.set("a", song.singer.slice(0, 100));
+    if (song.film) p.set("f", song.film.slice(0, 100));
+    if (VIDEO_ID.test(id || "")) p.set("v", id);
+    return `${location.origin}/s?${p}`;
+  }
+
+  /** Shares one song (the one on the card, a saved one, or the one in the dock). */
+  function shareSong(song, id) {
+    if (!song) return;
+    const by = song.singer ? ` by ${song.singer}` : "";
+    return shareLink({
+      title: `${song.song}${by}`,
+      text: `🎵 "${song.song}"${by}. A song prescribed by Dil Ki Dawa 2.0.`,
+      url: songShareUrl(song, id),
+    });
+  }
+
+  function shareSite() {
+    return shareLink({
+      title: "Dil Ki Dawa 2.0",
+      text: "Tell it how you feel and it prescribes a song. Every feeling has a song.",
+      url: `${location.origin}/s`,
+    });
+  }
+
+  /** "Wrong video?" asks for the next best video for the same song. */
+  async function tryOtherVideo() {
+    if (!currentSong || !currentVideoId) return;
+    const mine = requestId;
+    const song = currentSong;
+    els.wrong.disabled = true;
+    els.ytStatus.textContent = "Looking for another video…";
+    try {
+      const video = await fetchVideo(song, currentVideoId);
+      if (mine !== requestId || song !== currentSong) return; // the person moved on
+      if (!video.id) {
+        els.ytStatus.textContent = "No other matching video found for this song.";
+        return;
+      }
+      currentVideoId = video.id;
+      currentVideoTitle = video.title;
+      currentSingerMatch = video.singerMatch;
+      els.ytLink.href = `https://www.youtube.com/watch?v=${video.id}`;
+      rememberVideo(song, video.id);
+      mountMain(true);
+    } catch {
+      els.ytStatus.textContent = "Couldn't look for another video. Check your connection.";
+    } finally {
+      els.wrong.disabled = false;
+    }
+  }
+
+  /** Opens a song from a shared link (/?t=...&a=...&v=...), then tidies the address bar. */
+  async function openSharedSong() {
+    const q = new URLSearchParams(location.search);
+    const t = (q.get("t") || "").trim().slice(0, 120);
+    if (!t) return;
+    const singer = (q.get("a") || "").trim().slice(0, 100);
+    const film = (q.get("f") || "").trim().slice(0, 100);
+    const id = q.get("v") || "";
+    history.replaceState(null, "", location.pathname);
+
+    const song = normalizeSong({
+      song: t,
+      singer,
+      film,
+      why: "Someone shared this song with you.",
+      searchQuery: [t, singer, film].filter(Boolean).join(" ").slice(0, 150),
+    });
+
+    if (VIDEO_ID.test(id)) {
+      showSong(song, { id, title: "", singerMatch: true });
+      scrollToResult();
+      return;
+    }
+
+    const mine = ++requestId;
+    setBusy(true);
+    els.placeholder.style.display = "none";
+    els.loadingText.textContent = "Opening the shared song…";
+    els.loading.classList.add("on");
+    scrollToResult();
+    try {
+      const video = await fetchVideo(song);
+      if (mine !== requestId) return;
+      if (video.id) showSong(song, video);
+      else showPlaceholder(`Couldn't find a playable video for "${t}". Pick a symptom to get a new song.`, true, false);
+    } catch {
+      if (mine === requestId) showPlaceholder("Couldn't open the shared song. Check your connection.", true, false);
+    } finally {
+      if (mine === requestId) {
+        els.loading.classList.remove("on");
+        setBusy(false);
+      }
+    }
+  }
+
+  // Keep the page from hiding behind the player: reserve exactly as much room as the dock takes.
+  if ("ResizeObserver" in window) {
+    new ResizeObserver(() => {
+      const px = els.dock.hidden ? 0 : Math.ceil(els.dock.offsetHeight) + 28;
+      document.documentElement.style.setProperty("--dock-h", `${px}px`);
+    }).observe(els.dock);
   }
 
   // ── clear / copy ──
@@ -642,6 +974,10 @@
   els.copy.addEventListener("click", copySong);
   els.play.addEventListener("click", () => mountMain(true));
   els.dockClose.addEventListener("click", closeDock);
+  els.share.addEventListener("click", () => shareSong(currentSong, currentVideoId));
+  els.wrong.addEventListener("click", tryOtherVideo);
+  els.shareSite.addEventListener("click", shareSite);
+  els.dockShare.addEventListener("click", () => shareSong(dockFav, dockVideoId));
 
   els.input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -657,4 +993,5 @@
   renderFavs();
   updateCharCount();
   updateSubmitState();
+  openSharedSong();
 })();

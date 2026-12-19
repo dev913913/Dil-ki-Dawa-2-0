@@ -108,6 +108,10 @@ export default async function handler(req, res) {
     console.error(`video: ${err?.message || err}`);
   }
 
+  // x = a video id the listener said was wrong; never offer it again.
+  const exclude = clean(one(req.query?.x), 11);
+  if (VIDEO_ID.test(exclude)) candidates = candidates.filter((c) => c.id !== exclude);
+
   const pick = pickBest(candidates, wanted);
   const videoId = pick ? pick.id : null;
 
@@ -118,5 +122,9 @@ export default async function handler(req, res) {
       ? "public, s-maxage=86400, stale-while-revalidate=604800"
       : "public, s-maxage=60"
   );
-  return res.status(200).json({ videoId, title: pick ? pick.title : "" });
+  return res.status(200).json({
+    videoId,
+    title: pick ? pick.title : "",
+    singerMatch: pick ? pick.singerMatch === true : false,
+  });
 }

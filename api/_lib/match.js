@@ -7,7 +7,12 @@ const STOP = new Set(["a", "the", "of", "from", "and", "in", "on", "to"]);
 const HARD_BAD = /karaoke|ringtone|whatsapp status|#shorts|\bshorts\b/i;
 // Other versions of a song or long compilations. Allowed, but they rank lower.
 const SOFT_BAD =
-  /\b(cover|remix|mashup|lofi|lo-fi|slowed|reverb|8d|instrumental|reprise|unplugged|live|dj|trailer|teaser|reaction|jukebox|full movie|making|behind the scenes)\b/gi;
+  /\b(cover|remix|mashup|lofi|lo-fi|slowed|reverb|8d|instrumental|reprise|unplugged|acoustic|live|dj|trailer|teaser|reaction|jukebox|full movie|making|behind the scenes)\b/gi;
+// Other-voice versions of the same song ("Female Version") are a common cause of a wrong singer.
+const VERSION_BAD = /\b(female|male|sad|film|club|dance|duet|unwind|chill)\s+(version|mix)\b/i;
+// Channels that are record labels or official music channels. Their titles often leave the singer out.
+const LABEL_CHANNEL =
+  /t[- ]?series|saregama|zee music|sony music|\btips\b|\byrf\b|yash raj|think music|aditya music|lahari|speed records|times music|eros|vevo|universal music|warner|junglee|white hill|ptc|official|jiocinema|jiosaavn|t series/i;
 const OFFICIAL_HINT =
   /official|full song|video song|lyrical|t-series|saregama|zee music|sony music|tips|yrf|think music|aditya music|lahari|speed records|times music/i;
 
@@ -90,14 +95,16 @@ export function scoreVideo(video, wanted) {
     .split(/[,&]|\band\b|\bfeat\.?\b|\bft\.?\b/i)
     .flatMap((s) => normalize(s).split(" "))
     .filter((t) => t.length >= 3);
-  if (singerToks.some((t) => tokenHit(t, titleTokens) || tokenHit(t, channelTokens))) score += 3;
+  const singerHit = singerToks.some((t) => tokenHit(t, titleTokens) || tokenHit(t, channelTokens));
+  if (singerHit) score += 3;
 
   const filmToks = normalize(String(wanted.film || ""))
     .split(" ")
     .filter((t) => t.length >= 4 && !songToks.includes(t));
-  if (filmToks.length && filmToks.filter((t) => tokenHit(t, titleTokens)).length / filmToks.length >= 0.5) {
-    score += 1.5;
-  }
+  const filmHit =
+    filmToks.length > 0 && filmToks.filter((t) => tokenHit(t, titleTokens)).length / filmToks.length >= 0.5;
+  if (filmHit) score += 1.5;
+  const labelChannel = LABEL_CHANNEL.test(String(video?.channel || ""));
 
   if (OFFICIAL_HINT.test(raw)) score += 1;
 
@@ -110,7 +117,12 @@ export function scoreVideo(video, wanted) {
     }
   }
 
-  return { ok: frac >= 0.75, score };
+  if (VERSION_BAD.test(raw) && !VERSION_BAD.test(String(wanted.song || ""))) score -= 4;
+
+  // "confident" = something besides the song name points at the right recording: the singer,
+  // the film, or an official label channel. A title match alone can be a stranger's re-upload.
+  const confident = singerHit || filmHit || labelChannel;
+  return { ok: frac >= 0.75, score, singerHit, filmHit, confident };
 }
 
 /** True when a video title is really the named song (see scoreVideo for the rules). */
@@ -123,21 +135,28 @@ export function titleMatches(songName, title) {
  * Picks the best-matching video from search results (best-ranked first), or null when none fit.
  * `wanted` is a song name or { song, singer, film }. With no song name it returns the first result.
  * A little weight goes to YouTube's own ranking so ties keep the top result.
+ *
+ * When the singer or film is known, the song name alone is not enough: a video must also show the
+ * singer, the film, or come from an official label channel. Videos that show the singer always win
+ * over ones that do not. The returned video carries `singerMatch` so the page can say so.
  */
 export function pickBest(candidates, wanted) {
   const list = Array.isArray(candidates) ? candidates : [];
   const want = typeof wanted === "string" ? { song: wanted } : wanted || {};
   if (!want.song) return list[0] || null;
+  const strict = Boolean(want.singer || want.film);
 
   let best = null;
-  let bestScore = -Infinity;
+  let bestRank = -Infinity;
   list.forEach((c, i) => {
     const r = scoreVideo(c, want);
     if (!r.ok) return;
-    const total = r.score - i * 0.15;
-    if (total > bestScore) {
-      best = c;
-      bestScore = total;
+    if (strict && !r.confident) return;
+    // Singer-confirmed videos sit in a higher tier than everything else.
+    const rank = r.score - i * 0.15 + (r.singerHit ? 100 : 0);
+    if (rank > bestRank) {
+      best = { ...c, singerMatch: r.singerHit };
+      bestRank = rank;
     }
   });
   return best;

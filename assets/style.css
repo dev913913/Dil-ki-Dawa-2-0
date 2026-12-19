@@ -31,7 +31,7 @@ body {
   min-height: 100vh;
   overflow-x: hidden;
 }
-body.has-dock { padding-bottom: 330px; }
+body.has-dock { padding-bottom: var(--dock-h, 440px); }
 
 /* Warm stage light from above, a hint of cool light below */
 body::before {
@@ -60,6 +60,26 @@ a:hover { color: var(--text); }
 
 /* ── Hero ── */
 .hero { padding: 28px 0 12px; }
+.hero-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+
+/* round icon button (site share) */
+.icon-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  margin-top: 6px;
+  color: var(--text);
+  background: transparent;
+  border: 2px solid var(--edge);
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+.icon-btn:hover { border-color: var(--teal); color: var(--teal); }
+.icon-btn:active { transform: scale(0.95); }
 
 .hero h1 {
   display: flex;
@@ -340,7 +360,7 @@ textarea:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
 }
 .yt-wrap[hidden] { display: none; }
 .yt-wrap iframe, .dock-video iframe { width: 100%; height: 100%; border: 0; display: block; }
-.yt-status { margin-top: 6px; font-size: 13px; color: var(--muted); }
+.yt-status { margin-top: 8px; font-size: 13px; color: var(--muted); }
 .yt-status:empty { display: none; }
 
 .song-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
@@ -364,6 +384,13 @@ textarea:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
 .mini:hover:not(:disabled) { border-color: var(--teal); color: var(--teal); }
 .mini:disabled { opacity: 0.55; cursor: not-allowed; }
 .mini[hidden] { display: none; }
+/* bigger touch targets on phones and tablets */
+@media (pointer: coarse) {
+  .mini { min-height: 44px; padding: 6px 16px; font-size: 15px; }
+  .chip { min-height: 44px; }
+  .chip.chip-sm { min-height: 40px; }
+  .hint { display: none; }
+}
 /* main action: teal */
 .mini.primary { background: var(--teal); border-color: var(--teal); color: var(--bg); }
 .mini.primary:hover:not(:disabled) { background: var(--bg); color: var(--teal); }
@@ -456,6 +483,7 @@ textarea:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
 }
 .dock[hidden] { display: none; }
+.dock-btns { display: flex; gap: 8px; flex: none; }
 .dock-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .dock-text { min-width: 0; }
 .dock-title { font-family: var(--display); font-weight: 800; font-size: 17px; line-height: 1.2; overflow-wrap: anywhere; }
@@ -464,12 +492,106 @@ textarea:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
 .dock-link { display: inline-block; margin-top: 8px; font-size: 14px; color: var(--muted); }
 .dock-link:hover { color: var(--teal); }
 
+
+/* ── Big player controls (under every video) ── */
+.pc-host {
+  margin-top: 10px;
+  padding: 6px 12px 12px;
+  background: var(--bg);
+  border: 2px solid var(--line);
+  border-radius: 14px;
+}
+.pc-host[hidden] { display: none; }
+.pc-seek-row { display: flex; align-items: center; gap: 10px; }
+.pc-time { min-width: 3.2em; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pc-time:last-child { text-align: right; }
+
+.pc-seek {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 48px;           /* tall touch area, the visible bar is thinner */
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;    /* sideways drag moves the thumb, up/down still scrolls the page */
+}
+.pc-seek:disabled { opacity: 0.5; cursor: default; }
+.pc-seek::-webkit-slider-runnable-track {
+  height: 10px;
+  border-radius: 5px;
+  background: linear-gradient(to right, var(--teal) var(--pct, 0%), var(--line) var(--pct, 0%));
+}
+.pc-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 30px;
+  height: 30px;
+  margin-top: -10px;
+  border-radius: 50%;
+  background: var(--amber);
+  border: 3px solid var(--bg);
+  box-shadow: 0 0 0 2px var(--amber);
+}
+.pc-seek::-moz-range-track { height: 10px; border-radius: 5px; background: var(--line); }
+.pc-seek::-moz-range-progress { height: 10px; border-radius: 5px; background: var(--teal); }
+.pc-seek::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--amber);
+  border: 3px solid var(--bg);
+  box-shadow: 0 0 0 2px var(--amber);
+}
+
+.pc-row { display: grid; grid-template-columns: 1fr 1.5fr 1fr; gap: 10px; margin-top: 4px; }
+.pc-btn {
+  font: inherit;
+  font-weight: 700;
+  font-size: 17px;
+  min-height: 60px;
+  color: var(--text);
+  background: transparent;
+  border: 2px solid var(--edge);
+  border-radius: 18px;
+  cursor: pointer;
+  touch-action: manipulation; /* no double-tap zoom delay on quick taps */
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s, transform 0.1s;
+}
+.pc-btn:hover { border-color: var(--teal); color: var(--teal); }
+.pc-btn:active { transform: scale(0.96); }
+.pc-btn.main { background: var(--teal); border-color: var(--teal); color: var(--bg); font-size: 19px; }
+.pc-btn.main:hover { background: var(--bg); color: var(--teal); }
+
+/* ── Toast ── */
+.toast {
+  position: fixed;
+  z-index: 40;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  max-width: min(92vw, 420px);
+  padding: 12px 18px;
+  background: var(--amber);
+  color: var(--bg);
+  font-weight: 700;
+  font-size: 15px;
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  text-align: center;
+}
+.toast[hidden] { display: none; }
+
 @media (min-width: 560px) {
-  .dock { left: auto; right: 20px; bottom: 20px; width: 420px; }
+  .dock { left: auto; right: 20px; bottom: 20px; width: 440px; max-width: none; }
   body.has-dock { padding-bottom: 0; }
 }
 @media (max-width: 560px) {
   .slip { padding: 16px 14px 18px; min-height: 200px; border-radius: 16px; }
+  /* taller video box on phones: more room around YouTube's own small controls */
+  .yt-wrap { aspect-ratio: 4 / 3; }
+  .dock-video { aspect-ratio: 16 / 10; }
+  .fav-actions { flex-wrap: wrap; }
 }
 @media (max-width: 420px) {
   .era span { padding: 5px 4px; font-size: 14px; }
