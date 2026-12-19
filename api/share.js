@@ -58,7 +58,6 @@ export function renderSharePage({ origin, t, a, f, v }) {
 <meta name="twitter:title" content="${esc(title)}"/>
 <meta name="twitter:description" content="${esc(description)}"/>
 <meta name="twitter:image" content="${esc(image)}"/>
-<meta http-equiv="refresh" content="0;url=${esc(next)}"/>
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg"/>
 <link rel="stylesheet" href="/assets/style.css"/>
 </head>
@@ -66,6 +65,7 @@ export function renderSharePage({ origin, t, a, f, v }) {
 <div class="wrap">
   <p class="notice">Opening Dil Ki Dawa… If nothing happens, <a href="${esc(next)}">tap here</a>.</p>
 </div>
+<script src="/assets/go.js" defer></script>
 </body>
 </html>
 `;

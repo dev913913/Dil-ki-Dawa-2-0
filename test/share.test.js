@@ -26,25 +26,28 @@ test("share page carries the song title, thumbnail and a redirect into the app",
   assert.match(res.body, /og:title" content="Kesariya · Arijit Singh/);
   assert.match(res.body, /og:image" content="https:\/\/i\.ytimg\.com\/vi\/AbCdEfGhIjK\/hqdefault\.jpg"/);
   assert.match(res.body, /og:url" content="https:\/\/dkd\.example\.com\/s\?/);
-  assert.match(res.body, /http-equiv="refresh" content="0;url=\/\?t=Kesariya&amp;a=Arijit\+Singh&amp;f=Brahmastra&amp;v=AbCdEfGhIjK"/);
+  // No meta-refresh: some crawlers follow it and read the home page instead of this preview.
+  assert.equal(/http-equiv="refresh"/i.test(res.body), false);
+  assert.match(res.body, /<script src="\/assets\/go\.js" defer><\/script>/);
+  assert.match(res.body, /href="\/\?t=Kesariya&amp;a=Arijit\+Singh&amp;f=Brahmastra&amp;v=AbCdEfGhIjK"/);
 });
 
 test("share page for the whole site uses the site picture and goes to the home page", () => {
   const res = get({});
   assert.match(res.body, /og:image" content="https:\/\/dkd\.example\.com\/assets\/og\.png"/);
-  assert.match(res.body, /content="0;url=\/"/);
+  assert.match(res.body, /href="\/"/);
 });
 
 test("share page cannot be used to inject markup", () => {
   const res = get({ t: '"><script>alert(1)</script>', a: "<img src=x onerror=alert(1)>", v: "not-an-id" });
-  assert.equal(/<script/i.test(res.body), false);
+  assert.equal(/<script(?! src="\/assets\/go\.js" defer>)/i.test(res.body), false);
   assert.equal(/<img/i.test(res.body), false);
   assert.equal(res.body.includes("ytimg.com"), false); // a bad video id is ignored
 });
 
 test("share page ignores a hostile Host header and only answers GET", () => {
   const res = get({ t: "x" }, 'evil.com"><script>');
-  assert.equal(/<script/i.test(res.body), false);
+  assert.equal(/<script(?! src="\/assets\/go\.js" defer>)/i.test(res.body), false);
   assert.equal(res.body.includes("evil.com"), false);
   const post = fakeRes();
   handler({ method: "POST", headers: { host: "a.b", "x-real-ip": "7.7.7.250" }, query: {} }, post);
