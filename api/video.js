@@ -108,9 +108,15 @@ export default async function handler(req, res) {
     console.error(`video: ${err?.message || err}`);
   }
 
-  // x = a video id the listener said was wrong; never offer it again.
-  const exclude = clean(one(req.query?.x), 11);
-  if (VIDEO_ID.test(exclude)) candidates = candidates.filter((c) => c.id !== exclude);
+  // x = comma-separated ids the listener already rejected for this song (up to 10).
+  const excluded = new Set(
+    clean(one(req.query?.x), 130)
+      .split(",")
+      .map((id) => id.trim())
+      .filter((id) => VIDEO_ID.test(id))
+      .slice(0, 10)
+  );
+  if (excluded.size) candidates = candidates.filter((c) => !excluded.has(c.id));
 
   const pick = pickBest(candidates, wanted);
   const videoId = pick ? pick.id : null;

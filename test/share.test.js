@@ -91,3 +91,10 @@ test("with no singer or film known, the song name alone still works", () => {
   const c = [{ id: "ddddddddddd", title: "Tum Hi Ho", channel: "Anyone" }];
   assert.equal(pickBest(c, "Tum Hi Ho").id, "ddddddddddd");
 });
+
+test("a shared surname alone does not confirm the singer", () => {
+  const c = [{ id: "eeeeeeeeeee", title: "Tum Hi Ho - Sonu Singh", channel: "Fan Channel" }];
+  assert.equal(pickBest(c, want), null);
+  const ok = [{ id: "fffffffffff", title: "Tum Hi Ho - Arijit Singh", channel: "Fan Channel" }];
+  assert.equal(pickBest(ok, want).singerMatch, true);
+});

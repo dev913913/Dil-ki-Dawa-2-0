@@ -91,11 +91,15 @@ export function scoreVideo(video, wanted) {
   let score = frac * 10;
 
   // The singer is a bonus, not a must: label channels often leave the singer out of the title.
-  const singerToks = String(wanted.singer || "")
+  // Each singer is checked as a whole name: "Arijit Singh" needs both words, so a shared
+  // surname ("Sonu Singh") is not enough.
+  const singerNames = String(wanted.singer || "")
     .split(/[,&]|\band\b|\bfeat\.?\b|\bft\.?\b/i)
-    .flatMap((s) => normalize(s).split(" "))
-    .filter((t) => t.length >= 3);
-  const singerHit = singerToks.some((t) => tokenHit(t, titleTokens) || tokenHit(t, channelTokens));
+    .map((s) => normalize(s).split(" ").filter((t) => t.length >= 2))
+    .filter((toks) => toks.length > 0);
+  const singerHit = singerNames.some((toks) =>
+    toks.every((t) => tokenHit(t, titleTokens) || tokenHit(t, channelTokens))
+  );
   if (singerHit) score += 3;
 
   const filmToks = normalize(String(wanted.film || ""))

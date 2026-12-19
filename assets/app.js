@@ -77,6 +77,9 @@
   let currentVideoId = ""; // video found for the current song ("" until found)
   let currentVideoTitle = ""; // that video's own YouTube title, shown so a mismatch is easy to spot
   let currentSingerMatch = true; // false when the video's title/channel does not show the singer
+  let rejectedIds = new Set(); // videos the listener marked "Wrong video?" for the current song
+  let wrongOp = 0; // identifies the running "Wrong video?" lookup; changes when it should be ignored
+  let currentUnchecked = false; // true for a video that came from a shared link and was never looked up
   let dockFav = null; // saved song in the dock (for its Share button)
   let dockVideoId = "";
   let inFlight = false;
@@ -149,12 +152,13 @@
    * Looks up an embeddable video for a song. The server only answers with a video whose title
    * contains the song name. Resolves to { id, title }; id is "" when no matching video is found.
    */
-  async function fetchVideo(song, excludeId) {
+  async function fetchVideo(song, excludeIds = []) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), VIDEO_TIMEOUT_MS);
     try {
       const params = new URLSearchParams({ q: song.searchQuery, t: song.song, s: song.singer || "", f: song.film || "" });
-      if (excludeId && VIDEO_ID.test(excludeId)) params.set("x", excludeId);
+      const skip = excludeIds.filter((id) => VIDEO_ID.test(id)).slice(-10);
+      if (skip.length) params.set("x", skip.join(","));
       const url = `/api/video?${params}`;
       const res = await fetch(url, { signal: controller.signal });
       const data = res.ok ? await res.json() : null;
@@ -389,7 +393,11 @@
   }
 
   /** Renders a song (already matched with a video) using DOM text only, never innerHTML. */
-  function showSong(song, video) {
+  function showSong(song, video, { fromShare = false } = {}) {
+    rejectedIds = new Set();
+    wrongOp++;
+    els.wrong.disabled = false;
+    currentUnchecked = fromShare;
     currentSong = song;
     currentVideoId = video.id;
     currentVideoTitle = video.title;
@@ -413,7 +421,8 @@
     els.play.hidden = true;
     refreshSaveButton();
     els.ytLink.href = `https://www.youtube.com/watch?v=${video.id}`;
-    rememberVideo(song, video.id);
+    // Opening a shared link must never change a song the person saved themselves.
+    if (!fromShare) rememberVideo(song, video.id);
     els.info.classList.add("on");
 
     if (nowPlayingKey) {
@@ -447,7 +456,9 @@
     els.yt.hidden = false;
     els.play.hidden = true;
     let status = currentVideoTitle ? `Video: ${currentVideoTitle}` : "";
-    if (!currentSingerMatch && currentSong.singer) {
+    if (currentUnchecked) {
+      status = `This video came with the shared link and hasn't been checked against ${currentSong.singer || "the song"}. Tap "Wrong video?" if it sounds off.`;
+    } else if (!currentSingerMatch && currentSong.singer) {
       status += `${status ? ". " : ""}The title doesn't show ${currentSong.singer}, so this may be another version. Tap "Wrong video?" if it sounds off.`;
     }
     els.ytStatus.textContent = status;
@@ -809,7 +820,7 @@
       await navigator.clipboard.writeText(`${text}\n${url}`);
       toast("Link copied. Paste it in any chat.");
     } catch {
-      toast("Couldn't share from here. Copy the page address instead.");
+      window.prompt("Copy this link to share:", url);
     }
   }
 
@@ -846,11 +857,14 @@
     if (!currentSong || !currentVideoId) return;
     const mine = requestId;
     const song = currentSong;
+    rejectedIds.add(currentVideoId);
+    const op = ++wrongOp;
+    const owns = () => op === wrongOp && mine === requestId && song === currentSong;
     els.wrong.disabled = true;
     els.ytStatus.textContent = "Looking for another video…";
     try {
-      const video = await fetchVideo(song, currentVideoId);
-      if (mine !== requestId || song !== currentSong) return; // the person moved on
+      const video = await fetchVideo(song, [...rejectedIds]);
+      if (!owns()) return; // the person moved on
       if (!video.id) {
         els.ytStatus.textContent = "No other matching video found for this song.";
         return;
@@ -858,13 +872,14 @@
       currentVideoId = video.id;
       currentVideoTitle = video.title;
       currentSingerMatch = video.singerMatch;
+      currentUnchecked = false;
       els.ytLink.href = `https://www.youtube.com/watch?v=${video.id}`;
       rememberVideo(song, video.id);
       mountMain(true);
     } catch {
-      els.ytStatus.textContent = "Couldn't look for another video. Check your connection.";
+      if (owns()) els.ytStatus.textContent = "Couldn't look for another video. Check your connection.";
     } finally {
-      els.wrong.disabled = false;
+      if (owns()) els.wrong.disabled = false;
     }
   }
 
@@ -887,7 +902,7 @@
     });
 
     if (VIDEO_ID.test(id)) {
-      showSong(song, { id, title: "", singerMatch: true });
+      showSong(song, { id, title: "", singerMatch: false }, { fromShare: true });
       scrollToResult();
       return;
     }
@@ -939,6 +954,9 @@
     currentSong = null;
     currentVideoId = "";
     currentVideoTitle = "";
+    rejectedIds = new Set();
+    wrongOp++;
+    els.wrong.disabled = false;
 
     els.info.classList.remove("on");
     els.loading.classList.remove("on");

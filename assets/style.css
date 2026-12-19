@@ -481,6 +481,10 @@ textarea:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
   border: 2px solid var(--teal);
   padding: 12px 12px 10px;
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+  /* never taller than the screen (e.g. a phone held sideways); scroll inside it instead */
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
 }
 .dock[hidden] { display: none; }
 .dock-btns { display: flex; gap: 8px; flex: none; }
