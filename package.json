@@ -6,5 +6,8 @@
   "description": "Dil Ki Dawa 2.0: mood-based Indian song prescriptions, old and new.",
   "scripts": {
     "test": "node --test"
+  },
+  "dependencies": {
+    "@vercel/analytics": "^2.0.1"
   }
 }
